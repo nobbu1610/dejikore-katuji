@@ -142,7 +142,11 @@ async function loadNDL(url){
     $('orig').href='https://dl.ndl.go.jp/pid/'+ndlData.pid+'/1/'+t.frame;
   }catch(e){
     if(my!==ndlData.seq)return;
-    say('自動取得できませんでした（'+e.message+'）。CORS制限によりブラウザから直接APIを呼び出せません。次のリンクからJSONをダウンロードし、「保存したJSONを開く」で選んでください →','https://lab.ndl.go.jp/dl/api/book/fulltext-json/'+ndlData.pid);
+    if(e.message.includes('403')||e.message.includes('not allowed')){
+      say('この史料では活字化できません。APIが提供されていない資料（送信サービス限定、図書館・個人送信限定、著作権保護期間中など）は、自動的にテキストを取得することができません。');
+    }else{
+      say('自動取得できませんでした（'+e.message+'）。CORS制限によりブラウザから直接APIを呼び出せません。次のリンクからJSONをダウンロードし、「保存したJSONを開く」で選んでください →','https://lab.ndl.go.jp/dl/api/book/fulltext-json/'+ndlData.pid);
+    }
   }
 }
 
