@@ -56,9 +56,9 @@ footer{font-size:11px;padding:3px 10px;background:#fff;border-top:1px solid #ccc
 <footer>テキストは国立国会図書館「次世代デジタルライブラリー」のOCRデータを本ツールで整形表示したもので、誤認識を含みます。資料データはパブリック・ドメイン（PDM）です。本ツールは国立国会図書館の公式のものではありません。引用の際は画像で確認してください。</footer>
 <script>
 const $=id=>document.getElementById(id);
-const API='/api/proxy?path='+encodeURIComponent('https://lab.ndl.go.jp/dl/api/book/fulltext-json/');
+const API='https://lab.ndl.go.jp/dl/api/book/fulltext-json/';
 const LOCAL=false;
-const remoteImg=(id,n)=>'/api/proxy?path='+encodeURIComponent('https://dl.ndl.go.jp/api/iiif/'+id+'/R'+String(n).padStart(7,'0')+'/full/full/0/default.jpg');
+const remoteImg=(id,n)=>'https://dl.ndl.go.jp/api/iiif/'+id+'/R'+String(n).padStart(7,'0')+'/full/full/0/default.jpg';
 let pid='',pages=new Map(),cur=1,max=1,seq=0;
 
 function parseInput(s){
@@ -105,7 +105,7 @@ async function load(){
     ingest(data);show(t.frame);say('読み込みました（PID '+pid+'）');
   }catch(e){
     if(my!==seq)return;
-    say('【版3】自動取得できませんでした（'+e.message+'）。公開範囲が「送信サービスで閲覧可能」や「国立国会図書館内/図書館・個人送信限定」の場合はAPIが取得できず、活字化ができません。次のリンクから保存して、上の「保存したJSONを開く」で選んでください →','https://lab.ndl.go.jp/dl/api/book/fulltext-json/'+pid);
+    say('自動取得できませんでした（'+e.message+'）。CORS制限によりブラウザから直接APIを呼び出せません。次のリンクからJSONをダウンロードし、「保存したJSONを開く」で選んでください →','https://lab.ndl.go.jp/dl/api/book/fulltext-json/'+pid);
   }
 }
 async function openFile(f){
