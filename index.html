@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>デジコレ活字ビューア 版3</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:"Yu Gothic UI",Meiryo,sans-serif;background:#f4f1ea;color:#222;height:100vh;display:flex;flex-direction:column}
+header,nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;background:#fff;border-bottom:1px solid #ccc}
+input,button,select{font:inherit;padding:4px 8px}
+#pid{width:min(420px,100%)}
+#num{width:5em}
+#status{padding:4px 10px;font-size:13px}
+#status a{font-weight:bold}
+main{flex:1;display:flex;min-height:0}
+#imgPane,#textPane{flex:1;overflow:auto;padding:8px;min-width:0}
+#imgPane{background:#555}
+#wrap{position:relative;margin:auto;width:100%}
+#img{width:100%;display:block}
+#box{position:absolute;border:3px solid #e33;background:rgba(255,220,0,.25);display:none;pointer-events:none}
+#textPane{background:#fffdf7;font-family:"Yu Mincho","Hiragino Mincho ProN",serif;font-size:18px;line-height:1.9}
+.line{cursor:pointer;white-space:pre-wrap}
+.line:hover,.line.on{background:#fff0a8}
+#hits{max-height:22vh;overflow:auto;background:#fff;border-bottom:1px solid #ccc;font-size:14px;display:none}
+#hits div{padding:3px 10px;cursor:pointer;border-bottom:1px solid #eee}
+#hits div:hover{background:#eef}
+mark{background:#fc6}
+footer{font-size:11px;padding:3px 10px;background:#fff;border-top:1px solid #ccc}
+@media(max-width:700px){body{height:auto}main{flex-direction:column}#imgPane,#textPane{flex:none;height:55vh}}
+</style>
+</head>
+<body>
+<header>
+  <input id="pid" placeholder="デジコレのURL または PID（例 897115）">
+  <button id="load">読み込む</button>
+  <label>保存したJSONを開く <input type="file" id="file"></label>
+</header>
+<div id="status">URLかPIDを入れて「読み込む」を押してください。対象は「インターネット公開（保護期間満了）」の図書・古典籍です。送信サービスで閲覧可能な資料の場合、取得賦課が発生することがあります。</div>
+<nav>
+  <button id="prev">◀ 前</button>
+  <input type="number" id="num" min="1" value="1"> <span id="total">/ - コマ</span>
+  <button id="next">次 ▶</button>
+  <select id="mode"><option value="lines">行ごと表示</option><option value="flat">続けて表示</option></select>
+  <select id="zoom"><option value="100">画像100%</option><option value="150">150%</option><option value="200">200%</option><option value="300">300%</option></select>
+  <input id="q" placeholder="この資料内を検索"><button id="search">検索</button>
+  <button id="copy">このコマをコピー</button>
+  <button id="save">全文をTXT保存</button>
+  <a id="orig" target="_blank" rel="noopener">デジコレで開く</a>
+</nav>
+<div id="hits"></div>
+<main>
+  <section id="imgPane"><div id="imgMsg" style="color:#fff;padding:4px"></div><div id="wrap"><img id="img" alt="資料画像"><div id="box"></div></div></section>
+  <section id="textPane"></section>
+</main>
+<footer>テキストは国立国会図書館「次世代デジタルライブラリー」のOCRデータを本ツールで整形表示したもので、誤認識を含みます。資料データはパブリック・ドメイン（PDM）です。本ツールは国立国会図書館の公式のものではありません。引用の際は画像で確認してください。</footer>
+<script>
+const $=id=>document.getElementById(id);
+const API='/api/proxy?path='+encodeURIComponent('https://lab.ndl.go.jp/dl/api/book/fulltext-json/');
+const LOCAL=false;
+const remoteImg=(id,n)=>'/api/proxy?path='+encodeURIComponent('https://dl.ndl.go.jp/api/iiif/'+id+'/R'+String(n).padStart(7,'0')+'/full/full/0/default.jpg');
+let pid='',pages=new Map(),cur=1,max=1,seq=0;
+
+function parseInput(s){
+  s=s.trim();
+  const m=s.match(/[\/=](\d+)(?:\/\d+\/(\d+))?/)||s.match(/^(\d+)$/);
+  return m?{pid:m[1],frame:+m[2]||1}:null;
+}
+function say(text,link){
+  $('status').textContent=text;
+  if(link){const a=document.createElement('a');a.href=link;a.target='_blank';a.rel='noopener';a.textContent=' テキストデータをダウンロード';$('status').append(a);}
+}
+function coords(v){
+  try{if(typeof v==='string')v=JSON.parse(v);}catch(e){return [];}
+  return Array.isArray(v)?v.filter(c=>c&&typeof c.contenttext==='string'):[];
+}
+function ingest(data){
+  const list=Array.isArray(data)?data:data&&(data.list||Object.values(data).find(Array.isArray));
+  if(!list||!list.length)throw new Error('本文データがありません');
+  const map=new Map();let book='';
+  list.forEach(p=>{
+    const n=Number(p.page)||Number(String(p.id||'').split('_')[1]);
+    if(!n)return;
+    const lines=coords(p.coordjson);
+    map.set(n,{lines,text:lines.length?lines.map(l=>l.contenttext).join('\n'):p.contents||''});
+    book=book||String(p.book||String(p.id||'').split('_')[0]||'');
+  });
+  if(!map.size)throw new Error('データの形式が想定と違います');
+  pages=map;max=Math.max(...map.keys());
+  return book;
+}
+async function load(){
+  const t=parseInput($('pid').value);
+  if(!t){say('URLまたはPIDを確認してください。');return;}
+  const my=++seq;
+  pid=t.pid;
+  $('imgMsg').textContent='';pages=new Map();max=9999;$('hits').style.display='none';
+  show(t.frame);
+  say('テキストを取得中…（大きな資料は時間がかかります）');
+  try{
+    const r=await fetch(API+pid);
+    if(!r.ok)throw new Error('HTTP '+r.status+' '+(await r.text()).slice(0,200));
+    const data=await r.json();
+    if(my!==seq)return;
+    ingest(data);show(t.frame);say('読み込みました（PID '+pid+'）');
+  }catch(e){
+    if(my!==seq)return;
+    say('【版3】自動取得できませんでした（'+e.message+'）。公開範囲が「送信サービスで閲覧可能」や「国立国会図書館内/図書館・個人送信限定」の場合はAPIが取得できず、活字化ができません。次のリンクから保存して、上の「保存したJSONを開く」で選んでください →','https://lab.ndl.go.jp/dl/api/book/fulltext-json/'+pid);
+  }
+}
+async function openFile(f){
+  const my=++seq;
+  try{
+    const data=JSON.parse(await f.text());
+    if(my!==seq)return;
+    const book=ingest(data)||(parseInput($('pid').value)||{}).pid||'';
+    const frame=book===pid?cur:1;
+    pid=book;$('pid').value=book;$('hits').style.display='none';
+    show(frame);say('ファイルを読み込みました（PID '+pid+'）');
+  }catch(e){say('ファイルを読めませんでした：'+e.message);}
+}
+function show(n){
+  if(!pid)return;
+  cur=Math.min(Math.max(1,n|0),max);
+  $('num').value=cur;$('total').textContent='/ '+(pages.size?max:'-')+' コマ';
+  $('box').style.display='none';
+  const src=remoteImg(pid,cur);
+  $('imgMsg').textContent='画像を読み込み中…';
+  if($('img').getAttribute('src')!==src)$('img').src=src;
+  else if($('img').complete&&$('img').naturalWidth)$('imgMsg').textContent='';
+  $('orig').href='https://dl.ndl.go.jp/pid/'+pid+'/1/'+cur;
+  render();
+  $('textPane').scrollTop=0;
+}
+function marked(el,text){
+  const q=$('q').value;
+  if(!q){el.textContent=text;return;}
+  text.split(q).forEach((part,i)=>{
+    if(i){const m=document.createElement('mark');m.textContent=q;el.append(m);}
+    el.append(part);
+  });
+}
+function render(){
+  const pane=$('textPane');pane.textContent='';
+  const p=pages.get(cur);
+  if(!p){pane.textContent=pages.size?'このコマにはテキストがありません。':'';return;}
+  if($('mode').value==='lines'&&p.lines.length){
+    p.lines.forEach(l=>{
+      const d=document.createElement('div');d.className='line';marked(d,l.contenttext);
+      d.onclick=()=>highlight(l,d);pane.append(d);
+    });
+  }else{const d=document.createElement('div');d.style.whiteSpace='pre-wrap';marked(d,p.text.replace(/\n/g,''));pane.append(d);}
+}
+function highlight(l,el){
+  const img=$('img'),w=img.naturalWidth,h=img.naturalHeight;
+  document.querySelectorAll('.line.on').forEach(x=>x.classList.remove('on'));el.classList.add('on');
+  if(!w||![l.xmin,l.ymin,l.xmax,l.ymax].every(v=>v!==undefined&&isFinite(v)))return;
+  Object.assign($('box').style,{display:'block',left:l.xmin/w*100+'%',top:l.ymin/h*100+'%',width:(l.xmax-l.xmin)/w*100+'%',height:(l.ymax-l.ymin)/h*100+'%'});
+  $('box').scrollIntoView({block:'nearest',inline:'nearest'});
+}
+function search(){
+  const q=$('q').value,box=$('hits');box.textContent='';render();
+  if(!q||!pages.size){box.style.display='none';return;}
+  box.style.display='block';
+  [...pages.keys()].sort((a,b)=>a-b).forEach(n=>{
+    const t=pages.get(n).text.replace(/\n/g,''),i=t.indexOf(q);
+    if(i<0)return;
+    const d=document.createElement('div');
+    marked(d,n+'コマ：…'+t.slice(Math.max(0,i-20),i+q.length+20)+'…');
+    d.onclick=()=>show(n);box.append(d);
+  });
+  if(!box.children.length)box.textContent='見つかりませんでした（旧字体や誤認識の可能性もあります）。';
+}
+function save(){
+  if(!pages.size){say('先にテキストを読み込んでください。');return;}
+  let out='PID '+pid+'  https://dl.ndl.go.jp/pid/'+pid+'\n出典：国立国会図書館 次世代デジタルライブラリーのOCRテキストを整形（誤認識を含む）。パブリック・ドメイン（PDM）。\n';
+  [...pages.keys()].sort((a,b)=>a-b).forEach(n=>out+='\n===== '+n+'コマ =====\n'+pages.get(n).text+'\n');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['\ufeff'+out.replace(/\r?\n/g,'\r\n')],{type:'text/plain'}));
+  a.download='ndl_'+pid+'.txt';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+$('img').onload=()=>$('imgMsg').textContent='';
+$('img').onerror=()=>{
+  const a=document.createElement('a');a.href=remoteImg(pid,cur);a.target='_blank';a.rel='noopener';a.style.color='#ff0';a.textContent='画像を直接開く';
+  $('imgMsg').textContent='画像を取得できませんでした。 ';$('imgMsg').append(a);
+};
+$('load').onclick=load;
+$('save').onclick=save;
+$('pid').onkeydown=e=>{if(e.key==='Enter')load();};
+$('file').onchange=e=>{if(e.target.files[0])openFile(e.target.files[0]);e.target.value='';};
+$('prev').onclick=()=>show(cur-1);
+$('next').onclick=()=>show(cur+1);
+$('num').onchange=()=>show(+$('num').value);
+$('mode').onchange=render;
+$('zoom').onchange=()=>$('wrap').style.width=$('zoom').value+'%';
+$('search').onclick=search;
+$('q').onkeydown=e=>{if(e.key==='Enter')search();};
+$('copy').onclick=()=>{const p=pages.get(cur);if(!p)return;navigator.clipboard.writeText('【PID '+pid+' '+cur+'コマ】\n'+p.text).then(()=>say('コピーしました。'),()=>say('コピーできませんでした。文章を選択してコピーしてください。'));};
+document.onkeydown=e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;if(e.key==='ArrowLeft')show(cur-1);if(e.key==='ArrowRight')show(cur+1);};
+</script>
+</body>
+</html>

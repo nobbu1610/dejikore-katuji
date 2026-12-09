@@ -1,0 +1,8 @@
+{
+  "name": "ndl-viewer",
+  "version": "1.0.0",
+  "description": "NDL Digital Collection Viewer",
+  "scripts": {
+    "dev": "vercel dev"
+  }
+}
